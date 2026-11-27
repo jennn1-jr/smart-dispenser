@@ -9,6 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "lucide-react": "^1.82.0",
+    "mqtt": "^5.16.1",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
