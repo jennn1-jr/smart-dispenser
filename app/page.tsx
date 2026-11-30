@@ -13,6 +13,7 @@ import {
   WifiOff,
   History,
   Save,
+  BarChart3,
 } from "lucide-react";
 
 type StatusData = {
@@ -52,6 +53,10 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [saving, setSaving] = useState(false);
 
+  // Tambahan: Jam Live & Jadwal Berikutnya
+  const [currentTime, setCurrentTime] = useState<string>("");
+  const [nextSchedule, setNextSchedule] = useState<string>("-");
+
   // 1. Ambil data awal dari Supabase (Jadwal & Riwayat)
   const fetchInitialData = async () => {
     const { data: schedData } = await supabase.from("schedules").select("*");
@@ -76,7 +81,7 @@ export default function DashboardPage() {
       .from("medication_logs")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(10);
+      .limit(30);
 
     if (logData) setLogs(logData);
   };
@@ -124,6 +129,37 @@ export default function DashboardPage() {
     };
   }, []);
 
+  // Tambahan: Update Jam Live & Hitung Jadwal Berikutnya setiap 1 detik
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      setCurrentTime(
+        now.toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
+
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const listJadwal = [
+        { nama: "Pagi", h: jadwal.p_h, m: jadwal.p_m },
+        { nama: "Siang", h: jadwal.s_h, m: jadwal.s_m },
+        { nama: "Malam", h: jadwal.m_h, m: jadwal.m_m },
+      ].sort((a, b) => a.h * 60 + a.m - (b.h * 60 + b.m));
+
+      const upcoming =
+        listJadwal.find((j) => j.h * 60 + j.m > nowMin) || listJadwal[0];
+      const hh = String(upcoming.h).padStart(2, "0");
+      const mm = String(upcoming.m).padStart(2, "0");
+      setNextSchedule(`${upcoming.nama} (${hh}:${mm})`);
+    };
+
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
+    return () => clearInterval(timer);
+  }, [jadwal]);
+
   // 3. Fungsi Buka Manual (Refill Mode)
   const handleOpenBox = (sesi: number) => {
     if (!clientRef.current || !connected) return;
@@ -164,6 +200,21 @@ export default function DashboardPage() {
     alert("Jadwal berhasil disimpan & dikirim ke alat!");
   };
 
+  // Tambahan: Hitung Statistik & Data Grafik Kepatuhan
+  const totalLogs = logs.length;
+  const totalDiambil = logs.filter((l) => l.status === "Diambil").length;
+  const kepatuhanPersen =
+    totalLogs > 0 ? Math.round((totalDiambil / totalLogs) * 100) : 0;
+
+  const chartData = ["Pagi", "Siang", "Malam"].map((sesi) => {
+    const perSesi = logs.filter((l) => l.sesi === sesi);
+    const diambil = perSesi.filter((l) => l.status === "Diambil").length;
+    const terlewat = perSesi.length - diambil;
+    const persen =
+      perSesi.length > 0 ? Math.round((diambil / perSesi.length) * 100) : 0;
+    return { sesi, diambil, terlewat, total: perSesi.length, persen };
+  });
+
   const boxes = [
     { id: 1, name: "Kotak Pagi", stock: status.pagi, active: status.alarm === 1 },
     { id: 2, name: "Kotak Siang", stock: status.siang, active: status.alarm === 2 },
@@ -187,15 +238,29 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium ${
-              connected
-                ? "bg-emerald-100 text-emerald-700"
-                : "bg-rose-100 text-rose-700"
-            }`}
-          >
-            {connected ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
-            {connected ? "MQTT Terhubung" : "Terputus"}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {/* Jam Live */}
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 font-mono font-semibold">
+              <Clock className="w-4 h-4 text-slate-500" />
+              {currentTime || "--:--:--"}
+            </div>
+
+            {/* Jadwal Berikutnya */}
+            <div className="inline-flex items-center px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 font-medium">
+              Berikutnya: <span className="font-bold ml-1">{nextSchedule}</span>
+            </div>
+
+            {/* Status MQTT */}
+            <div
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full font-medium ${
+                connected
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-rose-100 text-rose-700"
+              }`}
+            >
+              {connected ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
+              {connected ? "MQTT Terhubung" : "Terputus"}
+            </div>
           </div>
         </header>
 
@@ -332,6 +397,51 @@ export default function DashboardPage() {
               </button>
             </div>
           </form>
+        </section>
+
+        {/* Evaluasi & Grafik Kepatuhan */}
+        <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+            <div className="flex items-center gap-2.5">
+              <BarChart3 className="w-5 h-5 text-emerald-600" />
+              <div>
+                <h2 className="text-lg font-semibold">Evaluasi Kepatuhan Minum Obat</h2>
+                <p className="text-sm text-slate-500">
+                  Ringkasan perbandingan obat diambil vs masih ada per sesi
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2">
+              <div>
+                <p className="text-xs font-medium text-emerald-700">Tingkat Kepatuhan</p>
+                <p className="text-2xl font-bold text-emerald-600">{kepatuhanPersen}%</p>
+              </div>
+              <div className="border-l border-emerald-200 pl-3 text-right text-xs text-slate-600">
+                <p>Diambil: <b>{totalDiambil}</b></p>
+                <p>Total Log: <b>{totalLogs}</b></p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {chartData.map((item) => (
+              <div key={item.sesi}>
+                <div className="flex justify-between text-sm mb-1">
+                  <span className="font-semibold text-slate-700">Sesi {item.sesi}</span>
+                  <span className="text-slate-500">
+                    {item.diambil} Diambil • {item.terlewat} Masih Ada ({item.persen}%)
+                  </span>
+                </div>
+                <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                    style={{ width: `${item.persen}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
 
         {/* Tabel Riwayat Kepatuhan */}
