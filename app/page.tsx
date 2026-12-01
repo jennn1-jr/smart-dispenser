@@ -95,7 +95,7 @@ export default function DashboardPage() {
     fetchInitialData();
 
     const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
-      clientId: "Web-Dispenser-" + Math.random().toString(16).slice(2, 8),
+      clientId: "Web-MedicineBox-" + Math.random().toString(16).slice(2, 8),
     });
     clientRef.current = client;
 
@@ -214,7 +214,7 @@ export default function DashboardPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `riwayat-obat-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `riwayat-smart-medicine-box-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -252,7 +252,7 @@ export default function DashboardPage() {
               <Pill className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold">Smart Medicine Dispenser</h1>
+              <h1 className="text-xl font-bold">Smart Medicine Box</h1>
               <p className="text-sm text-slate-500">
                 Monitoring & Kontrol 3 Kotak Obat (Pagi, Siang, Malam)
               </p>
@@ -292,7 +292,7 @@ export default function DashboardPage() {
             <p className="text-sm font-semibold">
               Waktunya Minum Obat Sesi{" "}
               {status.alarm === 1 ? "Pagi" : status.alarm === 2 ? "Siang" : "Malam"}!
-              Dekatkan tangan ke sensor dispenser untuk membuka kotak.
+              Dekatkan tangan ke sensor Smart Medicine Box untuk membuka kotak.
             </p>
           </div>
         )}
