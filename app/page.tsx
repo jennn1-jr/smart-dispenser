@@ -14,6 +14,8 @@ import {
   History,
   Save,
   BarChart3,
+  Download,
+  BellRing,
 } from "lucide-react";
 
 type StatusData = {
@@ -53,28 +55,30 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [saving, setSaving] = useState(false);
 
-  // Tambahan: Jam Live & Jadwal Berikutnya
+  // Jam Live & Jadwal Berikutnya
   const [currentTime, setCurrentTime] = useState<string>("");
   const [nextSchedule, setNextSchedule] = useState<string>("-");
 
-  // 1. Ambil data awal dari Supabase (Jadwal & Riwayat)
+  // 1. Ambil data dari Supabase (Jadwal & Riwayat)
   const fetchInitialData = async () => {
     const { data: schedData } = await supabase.from("schedules").select("*");
     if (schedData && schedData.length > 0) {
-      const updated = { ...jadwal };
-      schedData.forEach((row) => {
-        if (row.sesi === "Pagi") {
-          updated.p_h = row.jam;
-          updated.p_m = row.menit;
-        } else if (row.sesi === "Siang") {
-          updated.s_h = row.jam;
-          updated.s_m = row.menit;
-        } else if (row.sesi === "Malam") {
-          updated.m_h = row.jam;
-          updated.m_m = row.menit;
-        }
+      setJadwal((prev) => {
+        const updated = { ...prev };
+        schedData.forEach((row) => {
+          if (row.sesi === "Pagi") {
+            updated.p_h = row.jam;
+            updated.p_m = row.menit;
+          } else if (row.sesi === "Siang") {
+            updated.s_h = row.jam;
+            updated.s_m = row.menit;
+          } else if (row.sesi === "Malam") {
+            updated.m_h = row.jam;
+            updated.m_m = row.menit;
+          }
+        });
+        return updated;
       });
-      setJadwal(updated);
     }
 
     const { data: logData } = await supabase
@@ -110,14 +114,11 @@ export default function DashboardPage() {
         if (topic === "dispenser/unesa/status") {
           setStatus(data);
         } else if (topic === "dispenser/unesa/event") {
-          // Simpan otomatis ke Supabase saat ESP32 mengirim event
-          const { error } = await supabase.from("medication_logs").insert([
-            {
-              sesi: data.sesi,
-              status: data.status,
-            },
-          ]);
-          if (!error) fetchInitialData();
+          // ESP32 sudah menyimpan log langsung ke Supabase via HTTP POST,
+          // jadi Web cukup refresh data terbaru agar tidak terjadi duplikat.
+          setTimeout(() => {
+            fetchInitialData();
+          }, 500);
         }
       } catch (err) {
         console.error("Payload MQTT tidak valid:", err);
@@ -129,7 +130,7 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Tambahan: Update Jam Live & Hitung Jadwal Berikutnya setiap 1 detik
+  // Update Jam Live & Hitung Jadwal Berikutnya setiap 1 detik
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
@@ -172,7 +173,6 @@ export default function DashboardPage() {
     e.preventDefault();
     setSaving(true);
 
-    // Update ke Supabase
     await Promise.all([
       supabase
         .from("schedules")
@@ -188,7 +188,6 @@ export default function DashboardPage() {
         .eq("sesi", "Malam"),
     ]);
 
-    // Kirim langsung ke ESP32 via MQTT
     if (clientRef.current && connected) {
       clientRef.current.publish(
         "dispenser/unesa/schedule",
@@ -200,7 +199,27 @@ export default function DashboardPage() {
     alert("Jadwal berhasil disimpan & dikirim ke alat!");
   };
 
-  // Tambahan: Hitung Statistik & Data Grafik Kepatuhan
+  // 5. Fungsi Export Riwayat ke CSV
+  const handleExportCSV = () => {
+    if (logs.length === 0) return;
+    const header = "Waktu,Sesi,Status\n";
+    const rows = logs
+      .map(
+        (log) =>
+          `"${new Date(log.created_at).toLocaleString("id-ID")}","${log.sesi}","${log.status}"`
+      )
+      .join("\n");
+
+    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `riwayat-obat-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Hitung Statistik & Data Grafik Kepatuhan
   const totalLogs = logs.length;
   const totalDiambil = logs.filter((l) => l.status === "Diambil").length;
   const kepatuhanPersen =
@@ -220,6 +239,8 @@ export default function DashboardPage() {
     { id: 2, name: "Kotak Siang", stock: status.siang, active: status.alarm === 2 },
     { id: 3, name: "Kotak Malam", stock: status.malam, active: status.alarm === 3 },
   ];
+
+  const emptyBoxes = boxes.filter((b) => b.stock === 0).map((b) => b.name);
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8">
@@ -263,6 +284,30 @@ export default function DashboardPage() {
             </div>
           </div>
         </header>
+
+        {/* Banner Peringatan Alarm Aktif */}
+        {status.alarm > 0 && (
+          <div className="flex items-center gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-800 animate-pulse">
+            <BellRing className="w-5 h-5 text-rose-600 shrink-0" />
+            <p className="text-sm font-semibold">
+              Waktunya Minum Obat Sesi{" "}
+              {status.alarm === 1 ? "Pagi" : status.alarm === 2 ? "Siang" : "Malam"}!
+              Dekatkan tangan ke sensor dispenser untuk membuka kotak.
+            </p>
+          </div>
+        )}
+
+        {/* Banner Peringatan Stok Kosong */}
+        {connected && status.alarm === 0 && emptyBoxes.length > 0 && (
+          <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-800">
+            <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+            <p className="text-sm">
+              <span className="font-semibold">Perhatian Stok:</span>{" "}
+              {emptyBoxes.join(", ")} terdeteksi kosong. Gunakan tombol{" "}
+              <span className="font-semibold">Buka Manual (Refill)</span> untuk mengisi ulang.
+            </p>
+          </div>
+        )}
 
         {/* Kartu Status 3 Kotak & Tombol Refill */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -446,9 +491,20 @@ export default function DashboardPage() {
 
         {/* Tabel Riwayat Kepatuhan */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-          <div className="flex items-center gap-2 mb-4">
-            <History className="w-5 h-5 text-blue-600" />
-            <h2 className="text-lg font-semibold">Riwayat Pengambilan Obat</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2">
+              <History className="w-5 h-5 text-blue-600" />
+              <h2 className="text-lg font-semibold">Riwayat Pengambilan Obat</h2>
+            </div>
+
+            <button
+              onClick={handleExportCSV}
+              disabled={logs.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-700 transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
           </div>
 
           <div className="overflow-x-auto">
