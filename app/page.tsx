@@ -16,6 +16,7 @@ import {
   BarChart3,
   Download,
   BellRing,
+  X,
 } from "lucide-react";
 
 type StatusData = {
@@ -32,8 +33,16 @@ type LogItem = {
   created_at: string;
 };
 
+type ToastState = {
+  show: boolean;
+  title: string;
+  message: string;
+  type: "success" | "info" | "error";
+};
+
 export default function DashboardPage() {
   const clientRef = useRef<MqttClient | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [connected, setConnected] = useState(false);
 
   const [status, setStatus] = useState<StatusData>({
@@ -58,6 +67,26 @@ export default function DashboardPage() {
   // Jam Live & Jadwal Berikutnya
   const [currentTime, setCurrentTime] = useState<string>("");
   const [nextSchedule, setNextSchedule] = useState<string>("-");
+
+  // Custom Toast Notification (pengganti alert bawaan browser)
+  const [toast, setToast] = useState<ToastState>({
+    show: false,
+    title: "",
+    message: "",
+    type: "success",
+  });
+
+  const showToast = (
+    title: string,
+    message: string,
+    type: "success" | "info" | "error" = "success"
+  ) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ show: true, title, message, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast((prev) => ({ ...prev, show: false }));
+    }, 3500);
+  };
 
   // 1. Ambil data dari Supabase (Jadwal & Riwayat)
   const fetchInitialData = async () => {
@@ -114,8 +143,6 @@ export default function DashboardPage() {
         if (topic === "dispenser/unesa/status") {
           setStatus(data);
         } else if (topic === "dispenser/unesa/event") {
-          // ESP32 sudah menyimpan log langsung ke Supabase via HTTP POST,
-          // jadi Web cukup refresh data terbaru agar tidak terjadi duplikat.
           setTimeout(() => {
             fetchInitialData();
           }, 500);
@@ -127,6 +154,7 @@ export default function DashboardPage() {
 
     return () => {
       client.end();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -163,9 +191,23 @@ export default function DashboardPage() {
 
   // 3. Fungsi Buka Manual (Refill Mode)
   const handleOpenBox = (sesi: number) => {
-    if (!clientRef.current || !connected) return;
+    if (!clientRef.current || !connected) {
+      showToast(
+        "Koneksi Terputus",
+        "Pastikan status MQTT terhubung sebelum membuka kotak.",
+        "error"
+      );
+      return;
+    }
     const payload = JSON.stringify({ cmd: "open", sesi });
     clientRef.current.publish("dispenser/unesa/control", payload);
+
+    const namaSesi = sesi === 1 ? "Pagi" : sesi === 2 ? "Siang" : "Malam";
+    showToast(
+      `Membuka Kotak ${namaSesi}`,
+      "Kotak terbuka selama 10 detik untuk pengisian ulang obat.",
+      "info"
+    );
   };
 
   // 4. Fungsi Simpan & Kirim Jadwal Baru
@@ -173,7 +215,7 @@ export default function DashboardPage() {
     e.preventDefault();
     setSaving(true);
 
-    await Promise.all([
+    const results = await Promise.all([
       supabase
         .from("schedules")
         .update({ jam: jadwal.p_h, menit: jadwal.p_m })
@@ -188,6 +230,8 @@ export default function DashboardPage() {
         .eq("sesi", "Malam"),
     ]);
 
+    const hasError = results.some((res) => res.error);
+
     if (clientRef.current && connected) {
       clientRef.current.publish(
         "dispenser/unesa/schedule",
@@ -196,7 +240,26 @@ export default function DashboardPage() {
     }
 
     setSaving(false);
-    alert("Jadwal berhasil disimpan & dikirim ke alat!");
+
+    if (hasError) {
+      showToast(
+        "Gagal Menyimpan Jadwal",
+        "Terjadi kesalahan saat memperbarui data ke Supabase.",
+        "error"
+      );
+    } else if (connected) {
+      showToast(
+        "Jadwal Tersinkronisasi",
+        "Jadwal baru berhasil disimpan dan dikirim ke Smart Medicine Box.",
+        "success"
+      );
+    } else {
+      showToast(
+        "Tersimpan di Database",
+        "Jadwal disimpan ke Supabase, namun alat sedang offline.",
+        "info"
+      );
+    }
   };
 
   // 5. Fungsi Export Riwayat ke CSV
@@ -217,6 +280,12 @@ export default function DashboardPage() {
     link.download = `riwayat-smart-medicine-box-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+
+    showToast(
+      "Export CSV Berhasil",
+      "File riwayat kepatuhan obat berhasil diunduh.",
+      "success"
+    );
   };
 
   // Hitung Statistik & Data Grafik Kepatuhan
@@ -243,7 +312,49 @@ export default function DashboardPage() {
   const emptyBoxes = boxes.filter((b) => b.stock === 0).map((b) => b.name);
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8">
+    <main className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 relative">
+      {/* Custom Toast Notification */}
+      {toast.show && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 flex max-w-sm items-start gap-3 rounded-2xl border p-4 shadow-lg backdrop-blur-sm transition-all duration-300 ${
+            toast.type === "success"
+              ? "border-emerald-200 bg-white/95 text-slate-800"
+              : toast.type === "info"
+              ? "border-blue-200 bg-white/95 text-slate-800"
+              : "border-rose-200 bg-white/95 text-slate-800"
+          }`}
+        >
+          <div
+            className={`mt-0.5 rounded-xl p-2 shrink-0 ${
+              toast.type === "success"
+                ? "bg-emerald-100 text-emerald-600"
+                : toast.type === "info"
+                ? "bg-blue-100 text-blue-600"
+                : "bg-rose-100 text-rose-600"
+            }`}
+          >
+            {toast.type === "error" ? (
+              <AlertCircle className="h-5 w-5" />
+            ) : (
+              <CheckCircle2 className="h-5 w-5" />
+            )}
+          </div>
+          <div className="flex-1 text-sm">
+            <p className="font-semibold text-slate-900">{toast.title}</p>
+            <p className="mt-0.5 text-slate-600 leading-snug">{toast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast((prev) => ({ ...prev, show: false }))}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition cursor-pointer"
+            aria-label="Tutup notifikasi"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
